@@ -1,6 +1,28 @@
+
+#ifdef __APPLE__
+    #include <TargetConditionals.h>
+    #if TARGET_OS_MAC || TARGET_OS_IPHONE
+        #define PLATFORM_APPLE
+    #endif
+#endif
+
+#ifdef PLATFORM_APPLE
+    #include <ImageIO/ImageIO.h>
+    #include <CoreFoundation/CoreFoundation.h>
+    #include <CoreGraphics/CoreGraphics.h>
+#endif
+
+#if defined(PLATFORM_APPLE) && !defined(FORCE_EXTERNAL_LZFSE)
+    #define USE_APPLE_COMPRESSION
+    #include <compression.h>
+#else
+    #define STB_IMAGE_IMPLEMENTATION
+    #include <lzfse.h>
+    #include "JPEGDecoder.h"
+#endif
+
 #include "../include/record3d/Record3DStream.h"
-#include "JPEGDecoder.h"
-#include <lzfse.h>
+
 #include <usbmuxd.h>
 #include <cstring>
 #include <array>
@@ -13,14 +35,19 @@
 /// The public part
 namespace Record3D
 {
+
     Record3DStream::Record3DStream()
-        : lzfseScratchBuffer_( new uint8_t[lzfse_decode_scratch_size()] )
     {
+    #ifndef USE_APPLE_COMPRESSION
+        lzfseScratchBuffer_ = new uint8_t[lzfse_decode_scratch_size()];
+    #endif
     }
 
     Record3DStream::~Record3DStream()
     {
+    #ifndef USE_APPLE_COMPRESSION
         delete[] lzfseScratchBuffer_;
+    #endif
     }
 
     std::vector<DeviceInfo> Record3DStream::GetConnectedDevices()
@@ -163,16 +190,17 @@ namespace Record3D
             offset += currSize;
 
             // 3.3 Read and decode the RGB frame
+
             currSize = record3DHeader.rgbSize;
             int loadedWidth, loadedHeight, loadedChannels;
-            uint8_t* rgbPixels = stbi_load_from_memory( rawMessageBuffer.data() + offset, currSize, &loadedWidth, &loadedHeight, &loadedChannels, STBI_rgb );
+            uint8_t* rgbPixels = load_image_from_memory(rawMessageBuffer.data() + offset, currSize, &loadedWidth, &loadedHeight, &loadedChannels, 3); // 3 = RGB
             size_t decompressedRGBDataSize = loadedWidth * loadedHeight * loadedChannels * sizeof(uint8_t);
-            if ( RGBImageBuffer_.size() != decompressedRGBDataSize )
-            {
+            if (RGBImageBuffer_.size() != decompressedRGBDataSize) {
                 RGBImageBuffer_.resize(decompressedRGBDataSize);
             }
-            memcpy( RGBImageBuffer_.data(), rgbPixels, decompressedRGBDataSize);
-            stbi_image_free( rgbPixels );
+            memcpy(RGBImageBuffer_.data(), rgbPixels, decompressedRGBDataSize);
+
+            free_image_data(rgbPixels);
             offset += currSize;
 
             // 3.4 Read and decompress the depth frame
@@ -244,22 +272,35 @@ namespace Record3D
         Disconnect();
     }
 
-    uint8_t* Record3DStream::DecompressBuffer(const uint8_t* $compressedBuffer, size_t $compressedBufferSize, std::vector<uint8_t> &$destinationBuffer)
+    uint8_t* Record3DStream::DecompressBuffer(const uint8_t* compressedBuffer, size_t compressedBufferSize, std::vector<uint8_t>& destinationBuffer)
     {
-        size_t outSize = lzfse_decode_buffer(static_cast<uint8_t*>($destinationBuffer.data()),
-                                             $destinationBuffer.size(),
-                                             $compressedBuffer,
-                                             $compressedBufferSize,
-                                             lzfseScratchBuffer_ );
-        if ( outSize != $destinationBuffer.size() )
-        {
-#if DEBUG
-            fprintf( stderr, "Decompression error!\n" );
-#endif
+    #ifdef USE_APPLE_COMPRESSION
+        size_t outSize = compression_decode_buffer(
+            destinationBuffer.data(),
+            destinationBuffer.size(),
+            compressedBuffer,
+            compressedBufferSize,
+            nullptr,
+            COMPRESSION_LZFSE
+        );
+    #else
+        size_t outSize = lzfse_decode_buffer(
+            destinationBuffer.data(),
+            destinationBuffer.size(),
+            compressedBuffer,
+            compressedBufferSize,
+            lzfseScratchBuffer_
+        );
+    #endif
+
+        if (outSize != destinationBuffer.size()) {
+    #if DEBUG
+            fprintf(stderr, "Decompression error! Expected %zu bytes, got %zu\n", destinationBuffer.size(), outSize);
+    #endif
             return nullptr;
         }
 
-        return reinterpret_cast<uint8_t*>( $destinationBuffer.data() );
+        return destinationBuffer.data();
     }
 
     uint32_t Record3DStream::ReceiveWholeBuffer(int $socketHandle, uint8_t* $outputBuffer, uint32_t $numBytesToRead)
@@ -282,4 +323,61 @@ namespace Record3D
 
         return numTotalReceivedBytes;
     }
+
+    // Create a cross-platform image loading function
+    uint8_t* Record3DStream::load_image_from_memory(const uint8_t* buffer, size_t buffer_size, 
+                                int* width, int* height, int* channels, int desired_channels) {
+    #ifdef PLATFORM_APPLE
+        // Apple implementation
+        CFDataRef imageData = CFDataCreate(NULL, buffer, buffer_size);
+        if (!imageData) return nullptr;
+        
+        CGImageSourceRef imageSource = CGImageSourceCreateWithData(imageData, NULL);
+        CFRelease(imageData);
+        if (!imageSource) return nullptr;
+        
+        CGImageRef cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, NULL);
+        CFRelease(imageSource);
+        if (!cgImage) return nullptr;
+        
+        *width = (int)CGImageGetWidth(cgImage);
+        *height = (int)CGImageGetHeight(cgImage);
+        *channels = desired_channels > 0 ? desired_channels : 3; // Default to RGB
+        
+        size_t bytesPerRow = (*width) * (*channels);
+        size_t dataSize = (*height) * bytesPerRow;
+        uint8_t* pixels = (uint8_t*)malloc(dataSize);
+        
+        if (pixels) {
+            CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+            CGBitmapInfo bitmapInfo = (*channels == 4) ? 
+                kCGImageAlphaPremultipliedLast : kCGImageAlphaNone;
+            
+            CGContextRef context = CGBitmapContextCreate(
+                pixels, *width, *height, 8, bytesPerRow, colorSpace, bitmapInfo);
+            
+            if (context) {
+                CGContextDrawImage(context, CGRectMake(0, 0, *width, *height), cgImage);
+                CGContextRelease(context);
+            }
+            CGColorSpaceRelease(colorSpace);
+        }
+        
+        CGImageRelease(cgImage);
+        return pixels;
+        
+    #else
+        // STB implementation
+        return stbi_load_from_memory(buffer, buffer_size, width, height, channels, desired_channels);
+    #endif
+    }
+
+    void Record3DStream::free_image_data(uint8_t* pixels) {
+    #ifdef PLATFORM_APPLE
+        free(pixels);
+    #else
+        stbi_image_free(pixels);
+    #endif
+    }
+
 }

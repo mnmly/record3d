@@ -1,0 +1,162 @@
+# Post-install script to embed dylibs in framework
+set(FRAMEWORK_PATH "@FRAMEWORK_DESTINATION@/Record3D.framework")
+set(FRAMEWORK_BINARY "${FRAMEWORK_PATH}/Versions/A/Record3D")
+set(LIBRARIES_DIR "${FRAMEWORK_PATH}/Versions/A/Libraries")
+
+message(STATUS "Creating proper framework structure and embedding dylibs...")
+
+# Create Libraries directory
+file(MAKE_DIRECTORY "${LIBRARIES_DIR}")
+
+# Ensure Headers directory exists even if CMake didn't create it
+file(MAKE_DIRECTORY "${FRAMEWORK_PATH}/Versions/A/Headers")
+
+# Clean up any problematic symlinks first
+if(EXISTS "${FRAMEWORK_PATH}/Versions/A/A")
+    message(STATUS "Removing problematic A -> A symlink")
+    file(REMOVE "${FRAMEWORK_PATH}/Versions/A/A")
+endif()
+
+# Remove existing top-level symlinks to recreate them cleanly
+file(REMOVE "${FRAMEWORK_PATH}/Record3D")
+file(REMOVE "${FRAMEWORK_PATH}/Headers") 
+file(REMOVE "${FRAMEWORK_PATH}/Libraries")
+file(REMOVE "${FRAMEWORK_PATH}/Resources")
+file(REMOVE "${FRAMEWORK_PATH}/Versions/Current")
+
+# Create all necessary top-level symlinks (like GDAL framework)
+execute_process(
+    COMMAND ln -sf "Versions/Current/Record3D" "Record3D"
+    WORKING_DIRECTORY "${FRAMEWORK_PATH}"
+)
+execute_process(
+    COMMAND ln -sf "Versions/Current/Headers" "Headers"
+    WORKING_DIRECTORY "${FRAMEWORK_PATH}"
+)
+execute_process(
+    COMMAND ln -sf "Versions/Current/Libraries" "Libraries"
+    WORKING_DIRECTORY "${FRAMEWORK_PATH}"
+)
+execute_process(
+    COMMAND ln -sf "Versions/Current/Resources" "Resources"
+    WORKING_DIRECTORY "${FRAMEWORK_PATH}"
+)
+execute_process(
+    COMMAND ln -sf "A" "Current"
+    WORKING_DIRECTORY "${FRAMEWORK_PATH}/Versions"
+)
+
+# Find and copy lzfse dylib
+file(GLOB LZFSE_DYLIB "@CMAKE_CURRENT_BINARY_DIR@/libs/unix/lzfse-lzfse-1.0/liblzfse.dylib")
+if(LZFSE_DYLIB)
+    message(STATUS "Found lzfse dylib: ${LZFSE_DYLIB}")
+    file(COPY "${LZFSE_DYLIB}" DESTINATION "${LIBRARIES_DIR}")
+    
+    # Fix install name in framework binary (use @loader_path for reliable framework loading)
+    execute_process(
+        COMMAND install_name_tool 
+            -change "@rpath/liblzfse.dylib" 
+            "@loader_path/Libraries/liblzfse.dylib"
+            "${FRAMEWORK_BINARY}"
+        RESULT_VARIABLE RESULT
+    )
+    if(NOT RESULT EQUAL 0)
+        message(STATUS "install_name_tool for lzfse returned: ${RESULT}")
+    else()
+        message(STATUS "Successfully updated lzfse install name to @loader_path/Libraries/liblzfse.dylib")
+    endif()
+    
+    # Fix dylib install name
+    execute_process(
+        COMMAND install_name_tool 
+            -id "@loader_path/Libraries/liblzfse.dylib"
+            "${LIBRARIES_DIR}/liblzfse.dylib"
+        RESULT_VARIABLE RESULT
+    )
+    if(NOT RESULT EQUAL 0)
+        message(STATUS "install_name_tool -id for lzfse returned: ${RESULT}")
+    else()
+        message(STATUS "Successfully set lzfse dylib ID to @loader_path/Libraries/liblzfse.dylib")
+    endif()
+else()
+    message(STATUS "lzfse dylib not found at @CMAKE_CURRENT_BINARY_DIR@/libs/unix/lzfse-lzfse-1.0/")
+endif()
+
+# Find and copy usbmuxd dylib
+file(GLOB USBMUXD_DYLIB "@CMAKE_CURRENT_BINARY_DIR@/libs/unix/libusbmuxd/libusbmuxd.dylib")
+if(USBMUXD_DYLIB)
+    message(STATUS "Found usbmuxd dylib: ${USBMUXD_DYLIB}")
+    file(COPY "${USBMUXD_DYLIB}" DESTINATION "${LIBRARIES_DIR}")
+    
+    # Fix install name in framework binary (use @loader_path for reliable framework loading)
+    execute_process(
+        COMMAND install_name_tool 
+            -change "@rpath/libusbmuxd.dylib" 
+            "@loader_path/Libraries/libusbmuxd.dylib"
+            "${FRAMEWORK_BINARY}"
+        RESULT_VARIABLE RESULT
+    )
+    if(NOT RESULT EQUAL 0)
+        message(STATUS "install_name_tool for usbmuxd returned: ${RESULT}")
+    else()
+        message(STATUS "Successfully updated usbmuxd install name to @loader_path/Libraries/libusbmuxd.dylib")
+    endif()
+    
+    # Fix dylib install name
+    execute_process(
+        COMMAND install_name_tool 
+            -id "@loader_path/Libraries/libusbmuxd.dylib"
+            "${LIBRARIES_DIR}/libusbmuxd.dylib"
+        RESULT_VARIABLE RESULT
+    )
+    if(NOT RESULT EQUAL 0)
+        message(STATUS "install_name_tool -id for usbmuxd returned: ${RESULT}")
+    else()
+        message(STATUS "Successfully set usbmuxd dylib ID to @loader_path/Libraries/libusbmuxd.dylib")
+    endif()
+else()
+    message(STATUS "usbmuxd dylib not found at @CMAKE_CURRENT_BINARY_DIR@/libs/unix/libusbmuxd/")
+endif()
+
+message(STATUS "Framework structure and dylib embedding complete!")
+
+# Debug: Show framework structure
+execute_process(
+    COMMAND ls -la "${FRAMEWORK_PATH}"
+    OUTPUT_VARIABLE FRAMEWORK_STRUCTURE
+)
+message(STATUS "Framework top-level structure:\n${FRAMEWORK_STRUCTURE}")
+
+# Debug: Show what's in the Libraries directory
+execute_process(
+    COMMAND ls -la "${LIBRARIES_DIR}"
+    OUTPUT_VARIABLE LIBS_CONTENT
+)
+message(STATUS "Libraries directory contents:\n${LIBS_CONTENT}")
+
+# Debug: Show framework binary dependencies (final verification)
+execute_process(
+    COMMAND otool -L "${FRAMEWORK_BINARY}"
+    OUTPUT_VARIABLE OTOOL_OUTPUT
+)
+message(STATUS "Framework binary dependencies (should show @loader_path):\n${OTOOL_OUTPUT}")
+
+# Final check for problematic symlinks
+execute_process(
+    COMMAND ls -la "${FRAMEWORK_PATH}/Versions/A/"
+    OUTPUT_VARIABLE VERSIONS_A_CONTENT
+)
+message(STATUS "Versions/A directory contents (should NOT contain A -> A):\n${VERSIONS_A_CONTENT}")
+
+# Verify dylibs are properly embedded
+if(EXISTS "${LIBRARIES_DIR}/liblzfse.dylib")
+    message(STATUS "✅ liblzfse.dylib successfully embedded")
+else()
+    message(STATUS "❌ liblzfse.dylib NOT found in framework")
+endif()
+
+if(EXISTS "${LIBRARIES_DIR}/libusbmuxd.dylib")
+    message(STATUS "✅ libusbmuxd.dylib successfully embedded")
+else()
+    message(STATUS "❌ libusbmuxd.dylib NOT found in framework")
+endif()

@@ -82,7 +82,7 @@ namespace Record3D
          * @param $destinationBuffer buffer into which the decompressed depth frame is going to be written.
          * @returns pointer to the decompressed buffer. In case of decompression failure, `nullptr` is returned.
          */
-        uint8_t* DecompressBuffer(const uint8_t* $compressedBuffer, size_t $compressedBufferSize, std::vector<uint8_t> &$destinationBuffer);
+        uint8_t* DecompressBuffer(const uint8_t* compressedBuffer, size_t compressedBufferSize, std::vector<uint8_t>& destinationBuffer);
 
         /**
          * Wraps the standard `recv()` function to ensure the *exact* amount of bytes (`$numBytesToRead`) is read into the $outputBuffer.
@@ -271,7 +271,9 @@ namespace Record3D
 
         DeviceType currentDeviceType_ {};
 
-        uint8_t* lzfseScratchBuffer_{ nullptr }; /** Preallocated LZFSE scratch buffer. */
+        #ifndef USE_APPLE_COMPRESSION
+        uint8_t* lzfseScratchBuffer_ = nullptr;
+        #endif
 
         int socketHandle_{ -1 }; /** Socket handle representing connection to iDevice. */
         std::atomic<bool> connectionEstablished_{ false }; /** Flag  */
@@ -285,6 +287,10 @@ namespace Record3D
         std::vector<uint8_t> miscBuffer_{}; /** Reserved */
         IntrinsicMatrixCoeffs rgbIntrinsicMatrixCoeffs_{}; /** Holds the intrinsic matrix of the most recent RGB frame. */
         CameraPose cameraPose_{}; /** Holds the world position of the most recent camera frame. */
+
+        uint8_t* load_image_from_memory(const uint8_t* buffer, size_t buffer_size, 
+                                int* width, int* height, int* channels, int desired_channels);
+        void free_image_data(uint8_t* pixels);
     };
 }
 #endif //CPP_RECORD3DSTREAM_H
