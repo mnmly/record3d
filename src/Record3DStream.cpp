@@ -1,6 +1,17 @@
+#ifdef __APPLE__
+    #include <Accelerate/Accelerate.h>
+    #include <ImageIO/ImageIO.h>
+    #include <CoreFoundation/CoreFoundation.h>
+    #include <CoreGraphics/CoreGraphics.h>
+    #include <compression.h>
+    #include <sys/socket.h>  // for shutdown()
+    #define USE_APPLE_COMPRESSION
+#else
+    #include <lzfse.h>
+    #include "JPEGDecoder.h"
+#endif
+
 #include "../include/record3d/Record3DStream.h"
-#include "JPEGDecoder.h"
-#include <lzfse.h>
 #include <usbmuxd.h>
 #include <cstring>
 #include <array>
@@ -14,13 +25,18 @@
 namespace Record3D
 {
     Record3DStream::Record3DStream()
-        : lzfseScratchBuffer_( new uint8_t[lzfse_decode_scratch_size()] )
     {
+#ifndef USE_APPLE_COMPRESSION
+        lzfseScratchBuffer_ = new uint8_t[lzfse_decode_scratch_size()];
+#endif
     }
 
     Record3DStream::~Record3DStream()
     {
+        Disconnect();
+#ifndef USE_APPLE_COMPRESSION
         delete[] lzfseScratchBuffer_;
+#endif
     }
 
     std::vector<DeviceInfo> Record3DStream::GetConnectedDevices()
@@ -79,6 +95,19 @@ namespace Record3D
         std::lock_guard<std::mutex> guard{ apiCallsMutex_ };
 
         connectionEstablished_.store( false );
+
+#ifdef __APPLE__
+        // Then close socket
+        if (socketHandle_ >= 0) {
+            shutdown(socketHandle_, SHUT_RDWR);
+            close(socketHandle_);
+            socketHandle_ = -1;
+        }
+        
+        if (runloopThread_.joinable()) {
+            runloopThread_.join();
+        }
+#endif
 
         if ( onStreamStopped )
         {
@@ -165,14 +194,14 @@ namespace Record3D
             // 3.3 Read and decode the RGB frame
             currSize = record3DHeader.rgbSize;
             int loadedWidth, loadedHeight, loadedChannels;
-            uint8_t* rgbPixels = stbi_load_from_memory( rawMessageBuffer.data() + offset, currSize, &loadedWidth, &loadedHeight, &loadedChannels, STBI_rgb );
+            uint8_t* rgbPixels = load_image_from_memory( rawMessageBuffer.data() + offset, currSize, &loadedWidth, &loadedHeight, &loadedChannels );
             size_t decompressedRGBDataSize = loadedWidth * loadedHeight * loadedChannels * sizeof(uint8_t);
             if ( RGBImageBuffer_.size() != decompressedRGBDataSize )
             {
                 RGBImageBuffer_.resize(decompressedRGBDataSize);
             }
             memcpy( RGBImageBuffer_.data(), rgbPixels, decompressedRGBDataSize);
-            stbi_image_free( rgbPixels );
+            free_image_data( rgbPixels );
             offset += currSize;
 
             // 3.4 Read and decompress the depth frame
@@ -246,11 +275,24 @@ namespace Record3D
 
     uint8_t* Record3DStream::DecompressBuffer(const uint8_t* $compressedBuffer, size_t $compressedBufferSize, std::vector<uint8_t> &$destinationBuffer)
     {
-        size_t outSize = lzfse_decode_buffer(static_cast<uint8_t*>($destinationBuffer.data()),
-                                             $destinationBuffer.size(),
-                                             $compressedBuffer,
-                                             $compressedBufferSize,
-                                             lzfseScratchBuffer_ );
+    #ifdef USE_APPLE_COMPRESSION
+        size_t outSize = compression_decode_buffer(
+            static_cast<uint8_t*>($destinationBuffer.data()),
+            $destinationBuffer.size(),
+            $compressedBuffer,
+            $compressedBufferSize,
+            nullptr,
+            COMPRESSION_LZFSE
+        );
+    #else
+        size_t outSize = lzfse_decode_buffer(
+            static_cast<uint8_t*>($destinationBuffer.data()),
+            $destinationBuffer.size(),
+            $compressedBuffer,
+            $compressedBufferSize,
+            lzfseScratchBuffer_
+        );
+    #endif
         if ( outSize != $destinationBuffer.size() )
         {
 #if DEBUG
@@ -282,4 +324,105 @@ namespace Record3D
 
         return numTotalReceivedBytes;
     }
+
+    uint8_t* Record3DStream::load_image_from_memory(const uint8_t* buffer, size_t buffer_size,
+                                                    int* width, int* height, int* channels) {
+    #ifdef __APPLE__
+        *channels = 4;  // Always RGBA for Metal on Apple
+        // Since we know it's always JPEG, we can optimize
+        CFDataRef imageData = CFDataCreateWithBytesNoCopy(NULL, buffer, buffer_size, kCFAllocatorNull);
+        if (!imageData) return nullptr;
+        
+        // JPEG-specific options for faster decoding
+        const void* keys[] = { 
+            kCGImageSourceShouldCache,
+            kCGImageSourceShouldCacheImmediately,
+            kCGImageSourceCreateThumbnailFromImageAlways
+        };
+        const void* values[] = { 
+            kCFBooleanFalse,  // Don't cache source
+            kCFBooleanTrue,   // But decode immediately
+            kCFBooleanFalse   // Not a thumbnail
+        };
+        CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 3,
+                                                    &kCFTypeDictionaryKeyCallBacks,
+                                                    &kCFTypeDictionaryValueCallBacks);
+        
+        CGImageSourceRef imageSource = CGImageSourceCreateWithData(imageData, options);
+        CFRelease(options);
+        CFRelease(imageData);
+        if (!imageSource) return nullptr;
+        
+        CGImageRef cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, NULL);
+        CFRelease(imageSource);
+        if (!cgImage) return nullptr;
+        
+        *width = (int)CGImageGetWidth(cgImage);
+        *height = (int)CGImageGetHeight(cgImage);
+        
+        // RGBA setup - optimized for Metal
+        size_t bytesPerRow = (*width) * 4;
+        size_t dataSize = (*height) * bytesPerRow;
+        
+        // Page-aligned allocation for Metal (4096 byte alignment)
+        // This allows zero-copy Metal texture creation
+        void* pixels = nullptr;
+        if (posix_memalign(&pixels, getpagesize(), dataSize) != 0) {
+            CGImageRelease(cgImage);
+            return nullptr;
+        }
+        
+        // Device RGB, non-premultiplied alpha, RGBA8 format
+        // This matches MTLPixelFormatRGBA8Unorm exactly
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        CGBitmapInfo bitmapInfo = kCGBitmapByteOrder32Big | kCGImageAlphaNoneSkipLast;
+        
+        CGContextRef context = CGBitmapContextCreate(
+            pixels, *width, *height, 8, bytesPerRow, colorSpace, bitmapInfo);
+        
+        if (context) {
+            // No interpolation since we're not scaling
+            CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+            
+            // Fast path for blitting
+            CGContextSetBlendMode(context, kCGBlendModeCopy);
+            
+            // Set opaque alpha since JPEG has no transparency
+            CGContextSetAlpha(context, 1.0);
+            
+            CGContextDrawImage(context, CGRectMake(0, 0, *width, *height), cgImage);
+            CGContextRelease(context);
+            
+            set_alpha_channel((uint8_t*)pixels, *width, *height);
+        } else {
+            free(pixels);
+            pixels = nullptr;
+        }
+        
+        CGColorSpaceRelease(colorSpace);
+        CGImageRelease(cgImage);
+        
+        return (uint8_t*)pixels;
+    #else
+        // Non-Apple platforms: Load as RGB (no alpha needed)
+        return stbi_load_from_memory(buffer, buffer_size, width, height, channels, STBI_rg ); // 3 = RGB
+    #endif
+    }
+
+    void Record3DStream::free_image_data(uint8_t* pixels) {
+    #ifdef __APPLE__
+        free(pixels);
+    #else
+        stbi_image_free(pixels);
+    #endif
+    }
+
+    #ifdef __APPLE__
+    void Record3DStream::set_alpha_channel(uint8_t* pixels, int width, int height) {
+        size_t numPixels = width * height;
+        for (size_t i = 0; i < numPixels; i++) {
+            pixels[i * 4 + 3] = 255;
+        }
+    }
+    #endif
 }

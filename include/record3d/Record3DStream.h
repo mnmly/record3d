@@ -94,6 +94,37 @@ namespace Record3D
          */
         uint32_t ReceiveWholeBuffer(int $socketHandle, uint8_t* $outputBuffer, uint32_t $numBytesToRead);
 
+        /**
+         * Load image from memory buffer (JPEG data).
+         * 
+         * @param buffer pointer to the image data in memory
+         * @param buffer_size size of the buffer
+         * @param width pointer to store the width of the loaded image
+         * @param height pointer to store the height of the loaded image
+         * @param channels pointer to store the number of channels
+         * @return pointer to the loaded image data, or nullptr on failure
+         */
+        uint8_t* load_image_from_memory(const uint8_t* buffer, size_t buffer_size,
+                                        int* width, int* height, int* channels);
+
+        /**
+         * Free image data allocated by load_image_from_memory.
+         * 
+         * @param pixels pointer to the image data to free
+         */
+        void free_image_data(uint8_t* pixels);
+
+#ifdef __APPLE__
+        /**
+         * Set alpha channel to 255 for RGBA image
+         * 
+         * @param pixels pointer to RGBA image data
+         * @param width width of the image
+         * @param height height of the image
+         */
+        void set_alpha_channel(uint8_t* pixels, int width, int height);
+#endif
+
     public:
         // Constants
         static constexpr uint16_t DEVICE_PORT{ 1337 }; /** Port on iDevice that we are listening to for RGBD stream. */
