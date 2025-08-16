@@ -1,3 +1,0 @@
-[submodule "libs/apple/libusbmuxd"]
-	path = libs/apple/libusbmuxd
-	url = git@github.com:libimobiledevice/libusbmuxd.git

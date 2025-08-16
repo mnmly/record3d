@@ -80,3 +80,67 @@ You can build the C++ demo app by running the following (press the record button
     cd build
     cmake -DCMAKE_BUILD_TYPE=Release -G "Visual Studio 15 2017 Win64" ..
     # Open the generated Visual Studio Solution (.sln) file and run the "`demo`" Project
+
+## Building macOS Framework
+
+For macOS app distribution, you can build Record3D as a self-contained framework that bundles all dependencies.
+
+### Prerequisites
+
+Install the required dependencies via Homebrew:
+
+```bash
+brew install libusbmuxd libimobiledevice-glue libplist
+```
+
+### Building the Framework
+
+```bash
+git clone https://github.com/marek-simonik/record3d
+cd record3d
+mkdir build && cd build
+cmake -DCMAKE_BUILD_TYPE=Release ..
+make DistributionFramework
+```
+
+This creates `Record3D.framework` with:
+- ✅ **Headers**: `Record3DStream.h`, `Record3DStructs.h` 
+- ✅ **Self-contained**: All Homebrew dependencies bundled inside
+- ✅ **Distribution-ready**: No external dependencies required
+
+### Framework Structure
+
+```
+Record3D.framework/
+├── Headers/                    # Public headers
+│   ├── Record3DStream.h       # Main API
+│   └── Record3DStructs.h      # Data structures  
+├── Libraries/                 # Bundled dependencies
+│   ├── libimobiledevice-glue-1.0.dylib
+│   ├── libplist-2.0.dylib
+│   └── libusbmuxd-2.0.dylib
+├── Record3D                   # Framework binary
+└── Resources/                 # Info.plist
+```
+
+### Using in Your App
+
+1. **Add to Xcode**: Drag `Record3D.framework` into your project
+2. **Import headers**:
+   ```cpp
+   #include <Record3D/Record3DStream.h>
+   #include <Record3D/Record3DStructs.h>
+   ```
+3. **Use the API**:
+   ```cpp
+   Record3D::Record3DStream stream;
+   auto devices = Record3D::Record3DStream::GetConnectedDevices();
+   ```
+
+### Build Options
+
+- **Framework only**: `make Record3D`
+- **With dependencies**: `make BundleDependencies` 
+- **Complete build**: `make DistributionFramework` (recommended)
+
+The framework works on any macOS system without requiring users to install Homebrew dependencies.
