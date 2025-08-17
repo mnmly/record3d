@@ -29,7 +29,7 @@ let package = Package(
             name: "Record3D",
             publicHeadersPath: "record3d/include",
             cxxSettings: [
-                .headerSearchPath("../.."),
+                .headerSearchPath("record3d/../.."),
                 .define("__APPLE__", .when(platforms: [.macOS])),
                 .unsafeFlags(["-I/opt/homebrew/include"])
             ],
