@@ -144,3 +144,82 @@ Record3D.framework/
 - **Complete build**: `make DistributionFramework` (recommended)
 
 The framework works on any macOS system without requiring users to install Homebrew dependencies.
+
+## Swift Package Manager
+
+Record3D is available as a Swift Package on the `feature/swift-package` branch. Add it to your Xcode project:
+
+1. **File → Add Package Dependencies**
+2. **Enter URL**: `https://github.com/mnmly/record3d`
+3. **Branch**: `feature/swift-package`
+4. **Add Package**
+
+### Swift API
+
+The Swift package provides two main libraries:
+- **Record3D**: Core C++ functionality
+- **Record3DSwift**: Modern Swift wrapper with SwiftUI support
+
+#### Real-time Streaming
+
+```swift
+import Record3DSwift
+
+@StateObject private var streamManager = Record3DStreamManager()
+
+// Connect to device
+await streamManager.connectToFirstDevice()
+
+// Handle frame data
+streamManager.onFrameReceived = { frameData in
+    let rgbData = frameData.rgbImageData
+    let depthArray = frameData.depthArray
+    let confidenceArray = frameData.confidenceArray
+}
+
+// Monitor connection state
+streamManager.isConnected  // Published property for SwiftUI
+streamManager.deviceType   // TrueDepth or LiDAR
+```
+
+#### R3D File Loading
+
+```swift
+import Record3DSwift
+
+let loader = R3DFileLoader(fileURL: fileURL)
+try loader.load()
+
+let metadata = loader.getMetadata()
+let frame = try loader.getFrame(at: frameIndex)
+```
+
+#### Device Management
+
+```swift
+import Record3D
+
+// Discover connected devices
+let devices = Record3D.getConnectedDevices()
+
+// Check device capabilities
+if streamManager.isTrueDepthDevice {
+    // Handle Face ID camera features
+}
+if streamManager.isLiDARDevice {
+    // Handle LiDAR-specific features
+}
+```
+
+#### Metal Integration
+
+```swift
+// Create Metal textures from frame data
+frameData.createOrUpdateTextures(
+    device: metalDevice,
+    depthTexture: &depthTexture,
+    rgbTexture: &rgbTexture
+)
+```
+
+**Requirements**: macOS 12+, iOS 13+, Xcode with C++ interoperability enabled

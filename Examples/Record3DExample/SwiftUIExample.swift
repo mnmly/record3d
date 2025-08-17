@@ -7,36 +7,26 @@ struct Record3DExample {
         print("Starting Record3D Example...")
         
         let manager = Record3DStreamManager()
-        manager.onConnectionChanged = { connected in
-            print(connected)
+        
+        manager.onFrameReceived = { [weak self] frameData in
+
         }
-        
-//        let stream = Record3D.Record3DStream()
-        
-        // Your Record3D code here
-        // For example:
-//        do {
-//            // Initialize Record3D stream
-//            let stream = Record3DStream()
-//            
-//            // Configure and start streaming
-//            // stream.startStreaming()
-//            
-//            print("Record3D initialized successfully")
-//            
-//            // Keep the program running if needed
-//            // You can add a run loop or async operations here
-//            
-//            // Example: Wait for user input
-//            print("Press Enter to exit...")
-//            _ = readLine()
-//            
-//        } catch {
-//            print("Error initializing Record3D: \(error)")
-//        }
-//        
-//        print("Record3D Example finished.")
+        manager.onStreamStopped = { [weak self] in
+            
+        }
+        manager.onConnectionChanged = { [weak self] connected in
+            
+        }
     }
+
+    // func onFrame(frameData: Record3D.FrameData) {
+    //     guard let device = MTLCreateSystemDefaultDevice(),
+    //         frameData.createOrUpdateTextures(device: device, depthTexture: &self.depthTexture, rgbTexture: &self.rgbTexture) else { return }
+    //     if self.previousDeviceType != frameData.deviceType {
+    //         self.node = self.setupNode(frameData: frameData)
+    //         self.previousDeviceType = frameData.deviceType
+    //     }
+    // }
 }
 
 struct ContentView: View {
@@ -66,10 +56,7 @@ struct ContentView: View {
     }
     
     private func setupStreaming() async {
-//                streamManager.onFrameReceived = { [weak self] frameData in
-//                    // Process frame data
-//                    self?.processFrame(frameData)
-//                }
+
         let devices = streamManager.getConnectedDevices()
         if devices.count > 0 {
             await streamManager.connectToFirstDevice()
@@ -103,10 +90,6 @@ struct ContentView: View {
         } catch {
             print(error)
         }
-        
-        
-//
-
     }
 
 }
